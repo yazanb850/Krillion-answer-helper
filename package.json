@@ -1,0 +1,35 @@
+{
+  "name": "krillion",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Krillion answer index: API, scraper and browser helper",
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "answerer",
+    "scraper"
+  ],
+  "scripts": {
+    "db:create": "node scripts/create-databases.mjs",
+    "install:all": "npm install",
+    "prisma:generate": "npm --workspace scraper run prisma:generate",
+    "migrate": "npm --workspace scraper run migrate",
+    "crawl": "npm --workspace scraper run crawl --",
+    "spread": "npm --workspace scraper run spread --",
+    "count": "npm --workspace scraper run count",
+    "stats": "npm --workspace scraper run stats",
+    "start": "npm --workspace answerer run start",
+    "dev": "npm --workspace answerer run dev",
+    "test": "npm --workspace answerer run test",
+    "typecheck": "npm --workspace scraper run typecheck",
+    "dump": "bash scripts/dump.sh"
+  },
+  "allowScripts": {
+    "@prisma/client@6.19.3": true,
+    "prisma@6.19.3": true,
+    "@prisma/engines@6.19.3": true,
+    "esbuild@0.28.2": true
+  }
+}

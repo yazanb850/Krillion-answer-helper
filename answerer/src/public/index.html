@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Krillion divers</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 28px 20px 48px; min-height: 100vh;
+    font: 14px/1.5 "Segoe UI", system-ui, sans-serif; color: #e6edf3;
+    background: radial-gradient(1200px 600px at 50% -200px, #123, #0b0f14 70%);
+  }
+  main { max-width: 940px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 2px; letter-spacing: .3px; }
+  .sub { color: #8b949e; margin-bottom: 18px; }
+  .card { background: #0d1117; border: 1px solid #21262d; border-radius: 10px; padding: 14px; }
+  .controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  input[type=search] {
+    flex: 1 1 260px; min-width: 200px; font: inherit; color: #e6edf3; background: #0d1117;
+    border: 1px solid #30363d; border-radius: 7px; padding: 7px 10px;
+  }
+  button {
+    font: inherit; color: #e6edf3; background: #21262d; border: 1px solid #30363d;
+    border-radius: 7px; padding: 6px 12px; cursor: pointer;
+  }
+  button:hover { background: #30363d; }
+  button:disabled { opacity: .55; cursor: default; }
+  label.check { display: inline-flex; gap: 6px; align-items: center; color: #8b949e; }
+  .stats { display: flex; gap: 16px; flex-wrap: wrap; color: #8b949e; margin-bottom: 10px; }
+  .stats b { color: #e6edf3; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #1b2028; }
+  th { color: #8b949e; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .name { font-weight: 600; }
+  .pill { font-size: 10px; text-transform: uppercase; letter-spacing: .4px; padding: 1px 6px; border-radius: 999px; margin-left: 6px; }
+  .pill.on { background: #1a7f37; color: #fff; }
+  .pill.off { background: #21262d; color: #8b949e; }
+  .muted { color: #8b949e; }
+  .empty { padding: 18px 6px; color: #8b949e; }
+  .note { margin-top: 14px; color: #8b949e; font-size: 12px; }
+  code { background: #161b22; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Krillion divers</h1>
+  <p class="sub">Everyone the helper has seen, with the stats the game publishes. Presence comes from real sightings, not guesses.</p>
+
+  <div class="card">
+    <div class="controls">
+      <input id="q" type="search" placeholder="Search a diver by name…" autocomplete="off" />
+      <label class="check"><input id="online" type="checkbox" checked /> Online only</label>
+      <select id="sort" aria-label="Sort players">
+        <option value="smart">Online first</option>
+        <option value="rating">Highest rating</option>
+        <option value="recent">Most recent</option>
+      </select>
+      <button id="refresh">Refresh</button>
+      <button id="board">Sync leaderboard</button>
+    </div>
+
+    <div class="stats">
+      <span><b id="online-count">0</b> online</span>
+      <span><b id="total-count">0</b> known</span>
+      <span id="queue-line" class="muted">queue: no recent data</span>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Diver</th>
+          <th class="num">Rating</th>
+          <th class="num">W</th>
+          <th class="num">L</th>
+          <th class="num">D</th>
+          <th class="num">Seen</th>
+        </tr>
+      </thead>
+      <tbody id="rows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
+    </table>
+  </div>
+
+  <p class="note">
+    Press <b>Sync leaderboard</b> to import the public top-100 with ratings and records.
+    Presence updates while the userscript is open in a Krillion tab.
+    Data lives in your local PostgreSQL database; this page is served by
+    <code>npm run start</code>.
+  </p>
+</main>
+
+<script>
+  const q = document.getElementById('q');
+  const onlineOnly = document.getElementById('online');
+  const sort = document.getElementById('sort');
+  const rows = document.getElementById('rows');
+  const onlineCount = document.getElementById('online-count');
+  const totalCount = document.getElementById('total-count');
+  const queueLine = document.getElementById('queue-line');
+  const boardButton = document.getElementById('board');
+
+  function age(seconds) {
+    if (seconds === null || seconds === undefined) return '—';
+    if (seconds < 60) return seconds + 's ago';
+    if (seconds < 3600) return Math.round(seconds / 60) + 'm ago';
+    if (seconds < 86400) return Math.round(seconds / 3600) + 'h ago';
+    return Math.round(seconds / 86400) + 'd ago';
+  }
+
+  function cell(text, className) {
+    const td = document.createElement('td');
+    td.textContent = text;
+    if (className) td.className = className;
+    return td;
+  }
+
+  function render(payload) {
+    onlineCount.textContent = payload.online ?? 0;
+    totalCount.textContent = payload.total ?? 0;
+    // The game's own counter climbs forever (stale tickets are never cleaned
+    // up), so show the divers the helper actually saw queueing this minute.
+    queueLine.textContent = payload.queue?.clients
+      ? payload.queue.clients + ' divers queueing (helper heartbeat, last ' + payload.queue.windowSeconds + 's)'
+      : 'queue: nobody queueing (helper)';
+
+    rows.replaceChildren();
+    const players = payload.players || [];
+    if (players.length === 0) {
+      const tr = document.createElement('tr');
+      const td = cell(q.value.trim() ? 'No diver matches that name.' : 'Nobody recorded yet. Play a 1 vs 1 or sync the leaderboard.', 'empty');
+      td.colSpan = 6;
+      tr.append(td);
+      rows.append(tr);
+      return;
+    }
+
+    for (const player of players) {
+      const tr = document.createElement('tr');
+
+      const nameCell = document.createElement('td');
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = player.name;
+      const pill = document.createElement('span');
+      pill.className = 'pill ' + (player.online ? 'on' : 'off');
+      pill.textContent = player.online ? 'online' : 'offline';
+      nameCell.append(name, pill);
+      if (player.look) {
+        const look = document.createElement('div');
+        look.className = 'muted';
+        look.textContent = player.look;
+        nameCell.append(look);
+      }
+
+      tr.append(
+        nameCell,
+        cell(player.rating === null ? '—' : String(player.rating), 'num'),
+        cell(String(player.wins ?? 0), 'num'),
+        cell(String(player.losses ?? 0), 'num'),
+        cell(String(player.draws ?? 0), 'num'),
+        cell(age(player.lastSeenSeconds), 'num'),
+      );
+      rows.append(tr);
+    }
+  }
+
+  let timer = null;
+  async function load() {
+    const params = new URLSearchParams({
+      q: q.value.trim(),
+      online: onlineOnly.checked ? '1' : '0',
+      sort: sort.value,
+      limit: '40',
+    });
+    try {
+      const response = await fetch('/players?' + params.toString(), { headers: { accept: 'application/json' } });
+      const text = await response.text();
+      if (!response.ok) throw new Error(text.slice(0, 200));
+      render(JSON.parse(text));
+    } catch (error) {
+      rows.replaceChildren();
+      const tr = document.createElement('tr');
+      const td = cell('Could not load players: ' + error.message, 'empty');
+      td.colSpan = 6;
+      tr.append(td);
+      rows.append(tr);
+    }
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(load, 220);
+  }
+
+  q.addEventListener('input', schedule);
+  onlineOnly.addEventListener('change', load);
+  sort.addEventListener('change', load);
+  document.getElementById('refresh').addEventListener('click', load);
+
+  boardButton.addEventListener('click', async () => {
+    boardButton.disabled = true;
+    boardButton.textContent = 'Syncing…';
+    try {
+      const response = await fetch('/players/board', { method: 'POST', headers: { accept: 'application/json' } });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.message || payload.error || response.status);
+      boardButton.textContent = 'Synced ' + payload.synced;
+      await load();
+    } catch (error) {
+      boardButton.textContent = 'Sync failed';
+      queueLine.textContent = 'Leaderboard sync failed: ' + error.message;
+    } finally {
+      setTimeout(() => {
+        boardButton.disabled = false;
+        boardButton.textContent = 'Sync leaderboard';
+      }, 2500);
+    }
+  });
+
+  load();
+  setInterval(load, 20000);
+</script>
+</body>
+</html>

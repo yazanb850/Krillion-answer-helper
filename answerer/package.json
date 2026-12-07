@@ -1,0 +1,25 @@
+{
+  "name": "krillion-answerer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local answer API and matcher for Krillion",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node scripts/test-setup.mjs && vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "vitest": "^3.2.4"
+  }
+}

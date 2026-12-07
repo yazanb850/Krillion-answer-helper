@@ -1,0 +1,209 @@
+// Authoritative data model for the Krillion backend.
+// Prisma owns the schema; DB/krillion.sql is a dump produced from it.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// One prompt exactly as the game exposes it. `id` is the game's own nanoid.
+/// `textNorm` is the normalized form used for exact matching; it is indexed but
+/// deliberately not unique, because the live prompt list contains near-duplicate
+/// wordings and two game ids must both be storable.
+model Prompt {
+  id          String   @id
+  text        String
+  textNorm    String   @map("text_norm")
+  /// Free-form classification: "level:2" plus derived tags, space separated.
+  cat         String   @default("")
+  level       Int?
+  dealSeen    Int      @default(0) @map("deal_seen")
+  firstSeenAt DateTime @default(now()) @map("first_seen_at")
+  lastSeenAt  DateTime @default(now()) @map("last_seen_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  answers      Answer[]
+  observations AnswerObservation[]
+  spread       PromptSpread?
+
+  @@index([textNorm])
+  @@index([level])
+  @@map("prompts")
+}
+
+/// One answer belonging to a prompt. Primary key is (promptId, text) as specified.
+/// `value` is the game's own point value for that answer (10..100).
+model Answer {
+  promptId       String   @map("prompt_id")
+  text           String
+  textNorm       String   @map("text_norm")
+  value          Int      @default(0)
+  /// Tier index 0..5 as returned by the bank endpoint, when known.
+  tier           Int?
+  confirmations  Int      @default(0)
+  contradictions Int      @default(0)
+  verified       Boolean  @default(false)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  prompt Prompt @relation(fields: [promptId], references: [id], onDelete: Cascade)
+
+  @@id([promptId, text])
+  @@index([promptId, value])
+  @@index([textNorm])
+  @@map("answers")
+}
+
+enum ObservationKind {
+  BANK
+  ACCEPTED
+  REJECTED
+  MANUAL
+}
+
+/// Append-only evidence log. Confirmations/contradictions on `Answer` are derived
+/// from this table, which keeps the learning loop auditable.
+model AnswerObservation {
+  id         BigInt          @id @default(autoincrement())
+  dedupeKey  String          @unique @map("dedupe_key")
+  promptId   String          @map("prompt_id")
+  answerText String          @map("answer_text")
+  answerNorm String          @map("answer_norm")
+  kind       ObservationKind
+  tier       Int?
+  points     Int?
+  source     String          @default("scraper")
+  createdAt  DateTime        @default(now()) @map("created_at")
+
+  prompt Prompt @relation(fields: [promptId], references: [id], onDelete: Cascade)
+
+  @@index([promptId, answerNorm])
+  @@index([kind])
+  @@index([createdAt])
+  @@map("answer_observations")
+}
+
+/// Aggregate spread for a prompt ("322 players said 10 points"), from /spread.
+model PromptSpread {
+  promptId String   @id @map("prompt_id")
+  version  Int      @default(2)
+  /// {"10":322,"15":369,"30":218,"60":104,"85":52,"100":3}
+  counts   Json
+  fetchedAt DateTime @default(now()) @map("fetched_at")
+
+  prompt Prompt @relation(fields: [promptId], references: [id], onDelete: Cascade)
+
+  @@map("prompt_spreads")
+}
+
+/// Idempotency ledger for POST /index uploads from the userscript.
+model IndexBatch {
+  id          String   @id @default(uuid())
+  clientId    String   @map("client_id")
+  source      String
+  payloadHash String   @unique @map("payload_hash")
+  promptCount Int      @map("prompt_count")
+  answerCount Int      @map("answer_count")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([clientId, createdAt])
+  @@map("index_batches")
+}
+
+/// Chat lines seen in multiplayer rooms, including the bot's replies.
+model ChatLog {
+  id        BigInt   @id @default(autoincrement())
+  roomId    String?  @map("room_id")
+  author    String
+  text      String
+  lang      String   @default("english")
+  isCommand Boolean  @default(false) @map("is_command")
+  source    String   @default("userscript")
+  reply     String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@map("chat_logs")
+}
+
+/// One diver as the game shows them. The display name is the identity, because
+/// rooms and the versus screen never expose anything else; the game's uuid is
+/// filled in whenever a client can see it.
+model Player {
+  key         String    @id
+  gameId      String?   @map("game_id") @db.Uuid
+  name        String
+  nameNorm    String    @map("name_norm")
+  look        String?
+  rating      Int?
+  peak        Int?
+  wins        Int       @default(0)
+  losses      Int       @default(0)
+  draws       Int       @default(0)
+  rank        Int?
+  source      String    @default("duel")
+  sightings   Int       @default(0)
+  firstSeenAt DateTime  @default(now()) @map("first_seen_at")
+  /// Presence: the last time a client actually saw this diver in game.
+  lastSeenAt  DateTime? @map("last_seen_at")
+  /// Stats can arrive from the public leaderboard without implying presence.
+  boardSeenAt DateTime? @map("board_seen_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@index([nameNorm])
+  @@index([gameId])
+  @@index([lastSeenAt])
+  @@index([rating])
+  @@map("players")
+}
+
+/// Append-only evidence of a diver being seen, with where and when.
+model PlayerSighting {
+  id        BigInt   @id @default(autoincrement())
+  dedupeKey String   @unique @map("dedupe_key")
+  playerKey String   @map("player_key")
+  name      String
+  nameNorm  String   @map("name_norm")
+  source    String
+  rating    Int?
+  roomId    String?  @map("room_id")
+  matchId   String?  @map("match_id")
+  seenAt    DateTime @default(now()) @map("seen_at")
+
+  @@index([playerKey, seenAt])
+  @@index([seenAt])
+  @@map("player_sightings")
+}
+
+/// One heartbeat per client while it sits in the 1 vs 1 queue. Counting the
+/// clients seen in the last minute is the only queue size that can be
+/// measured; the game's own "N divers searching" counter is server-side and
+/// climbs forever, so it is no longer stored.
+model QueueSnapshot {
+  id       BigInt   @id @default(autoincrement())
+  clientId String?  @map("client_id")
+  at       DateTime @default(now())
+
+  @@index([clientId, at])
+  @@map("queue_snapshots")
+}
+
+/// One crawl/refresh run, so a killed scraper can report where it stopped.
+model ScrapeJob {
+  id         String    @id @default(uuid())
+  kind       String
+  status     String    @default("running")
+  cursor     Json?
+  stats      Json?
+  error      String?
+  startedAt  DateTime  @default(now()) @map("started_at")
+  finishedAt DateTime? @map("finished_at")
+
+  @@index([kind, status])
+  @@map("scrape_jobs")
+}

@@ -1,0 +1,30 @@
+{
+  "name": "krillion-scraper",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Patient, resumable indexer for the Krillion prompt/answer banks",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "prisma:generate": "node scripts/prisma.mjs generate",
+    "migrate": "node scripts/prisma.mjs migrate deploy",
+    "migrate:dev": "node scripts/prisma.mjs migrate dev",
+    "crawl": "tsx src/cli.ts crawl",
+    "spread": "tsx src/cli.ts spread",
+    "count": "tsx src/cli.ts count",
+    "stats": "tsx src/cli.ts stats",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.1.0",
+    "dotenv": "^16.4.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "prisma": "^6.1.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

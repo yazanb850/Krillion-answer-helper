@@ -1,0 +1,9 @@
+node_modules/
+.env
+.env.*.local
+*.log
+coverage/
+dist/
+scraper/prisma/*.db
+scraper/prisma/*.db-journal
+.DS_Store
